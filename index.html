@@ -282,6 +282,23 @@
   .tok.in{border-color:#a5b4fc; background:#eef2ff; color:#3730a3}
   .tok.in:hover{background:#e0e7ff}
   .tok.used{display:none}
+
+  /* 놓인 카드: 그 카드만 빼기(×) · 한 칸 이동(◀▶) · 끌어서 순서 바꾸기 */
+  .tok.placed{display:inline-flex; flex-direction:column; gap:3px; padding:5px 6px 4px; border-radius:10px; cursor:grab; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; touch-action:manipulation; transition:box-shadow .12s, transform .12s, background .12s}
+  .tok.placed .tok-top{display:flex; align-items:center; gap:4px}
+  .tok.placed .tok-body{flex:1 1 auto; min-width:0}
+  .tok.placed.armed{box-shadow:0 0 0 2px #c7d2fe; transform:translateY(-1px)}
+  .tok.placed.dragging{box-shadow:0 8px 20px rgba(35,45,90,.22); border-color:#818cf8; background:#e6eaff; opacity:.96; cursor:grabbing; z-index:4; transform:scale(1.03)}
+  .tok-x{flex:0 0 auto; width:22px; height:22px; padding:0; border:1px solid #e8ccd4; background:#fff; color:#b05a6b; border-radius:50%; font:inherit; font-size:13px; font-weight:800; line-height:1; display:inline-flex; align-items:center; justify-content:center}
+  .tok-x:hover:not(:disabled){background:#fdf2f4; border-color:#e9a7b5; color:#9d2f45}
+  .tok-x:disabled{opacity:.38}
+  .tok-ctl{display:flex; gap:3px}
+  .tok-mv{flex:1 1 0; min-width:26px; height:21px; padding:0 2px; border:1px solid #d8dced; background:#fff; color:#4f5a75; border-radius:6px; font:inherit; font-size:10px; font-weight:800; line-height:1; display:inline-flex; align-items:center; justify-content:center}
+  .tok-mv:hover:not(:disabled){background:#eef2ff; border-color:#a5b4fc; color:#3730a3}
+  .tok-mv:disabled{opacity:.3}
+  body.tok-dragging{user-select:none; -webkit-user-select:none; cursor:grabbing}
+  .arrange-tip{font-size:12px; color:#5b6478; background:#f8f9fd; border:1px solid #eceef6; border-radius:9px; padding:6px 10px; margin:-2px 0 10px; line-height:1.55}
+  .arrange-tip b{color:#4338ca}
   .answer-line.shake{animation:shake .28s}
   @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 
@@ -422,6 +439,9 @@
     .ans-row .tts{height:26px; min-width:29px}
     .opt .tts{height:26px; min-width:29px}
     .tok .tts{height:22px; min-width:22px}
+    .tok.placed{padding:5px 6px 4px}
+    .tok-x{width:24px; height:24px; font-size:14px}
+    .tok-mv{height:24px; font-size:11px}
   }
   @media print{
     .viewnav,.answer-tools,.answer-toggle,.game-controls,.q-actions{display:none !important}
@@ -620,7 +640,7 @@
 <footer>
   <div id="footInfo"></div>
   <div>새 수업을 추가하려면 <b>opic-dashboard/lessons.json</b> 에 1건을 더하고 <b>python opic-dashboard/build_dashboard.py</b> 를 실행하세요.</div>
-  <div>빌드 2026-11-28 06:35</div>
+  <div>빌드 2026-11-29 09:09</div>
 </footer>
 
 <script>
@@ -1873,6 +1893,25 @@ function tokHTML(text, lang, reading, act, id, cls, disabled) {
   return html;
 }
 
+/* 답안 칸에 놓인 카드: 카드 전체를 탭하면 되돌리고, ×는 그 카드만, ◀▶는 한 칸 이동,
+   카드를 끌면 원하는 자리로 이동한다. (버튼 안에 버튼을 넣을 수 없어 div로 만든다) */
+function placedTokHTML(q, id, idx, total, locked) {
+  const reading = (q.token_readings && q.token_readings[id]) || "";
+  const dis = locked ? " disabled" : "";
+  let html = '<div class="tok in placed" data-gact="unpick" data-id="' + id + '" data-pos="' + idx + '"' + (locked ? ' aria-disabled="true"' : "") + ">";
+  html += '<div class="tok-top"><span class="tok-body"><span class="tok-t">' + esc(q.tokens[id]) + "</span>";
+  if (reading) html += '<span class="tok-r">' + esc(reading) + "</span>";
+  html += "</span>";
+  html += ttsBtn(q.tokens[id], q.lang, "tiny", true);
+  html += '<button type="button" class="tok-x" data-gact="unpick" data-id="' + id + '" aria-label="이 카드만 빼기" title="이 카드만 빼기"' + dis + ">×</button>";
+  html += "</div>";
+  html += '<div class="tok-ctl">';
+  html += '<button type="button" class="tok-mv" data-gact="move" data-id="' + id + '" data-dir="-1" aria-label="앞으로 한 칸" title="앞으로 한 칸"' + (locked || idx === 0 ? " disabled" : "") + ">◀</button>";
+  html += '<button type="button" class="tok-mv" data-gact="move" data-id="' + id + '" data-dir="1" aria-label="뒤로 한 칸" title="뒤로 한 칸"' + (locked || idx === total - 1 ? " disabled" : "") + ">▶</button>";
+  html += "</div></div>";
+  return html;
+}
+
 function hintFor(q) {
   if (q.kind === "quiz") {
     const t = String(q.answer || "");
@@ -1954,15 +1993,17 @@ function renderArrange(q) {
   }
   let html = qHeadHTML(q);
   html += '<p class="q-prompt">' + esc(q.prompt) + "</p>";
-  html += '<p class="q-sub">어절을 차례로 눌러 ' + esc((LANGS[q.lang] || {}).label || "") + " 문장을 완성하세요. 놓은 어절을 누르면 되돌아갑니다.</p>";
+  html += '<p class="q-sub">어절을 차례로 눌러 ' + esc((LANGS[q.lang] || {}).label || "") + " 문장을 완성하세요.</p>";
+  html += '<div class="arrange-tip">놓은 카드는 <b>×</b>로 그 카드만 빼고, <b>◀ ▶</b>로 한 칸씩 옮겨요. 카드를 <b>끌어서</b>(폰은 잠깐 눌러) 원하는 자리로 옮길 수도 있어요.</div>';
 
   const tokenReading = function (id) {
     return (q.token_readings && q.token_readings[id]) || "";
   };
+  const locked = !!(st.answered || st.revealed);
   html += '<div class="answer-line' + (st.picked.length ? " filled" : "") + '">';
   if (!st.picked.length) html += '<span class="ph">여기에 어절이 차례로 놓입니다.</span>';
-  st.picked.forEach(function (id) {
-    html += tokHTML(q.tokens[id], q.lang, tokenReading(id), "unpick", id, "in", false);
+  st.picked.forEach(function (id, idx) {
+    html += placedTokHTML(q, id, idx, st.picked.length, locked);
   });
   html += "</div>";
 
@@ -2226,7 +2267,7 @@ document.getElementById("gameBody").addEventListener("click", function (ev) {
   }
 
   if (act === "pick") {
-    if (st.revealed) return;
+    if (st.revealed || st.answered) return;
     const id = parseInt(btn.getAttribute("data-id"), 10);
     if (st.picked.indexOf(id) === -1) st.picked.push(id);
     st.msg = "";
@@ -2234,9 +2275,22 @@ document.getElementById("gameBody").addEventListener("click", function (ev) {
     return;
   }
   if (act === "unpick") {
-    if (st.revealed) return;
+    if (st.revealed || st.answered) return;
     const id = parseInt(btn.getAttribute("data-id"), 10);
     st.picked = st.picked.filter(function (x) { return x !== id; });
+    st.msg = "";
+    renderGame();
+    return;
+  }
+  if (act === "move") {
+    if (st.revealed || st.answered) return;
+    const id = parseInt(btn.getAttribute("data-id"), 10);
+    const dir = parseInt(btn.getAttribute("data-dir"), 10) || 0;
+    const i = st.picked.indexOf(id);
+    const j = i + dir;
+    if (i === -1 || j < 0 || j >= st.picked.length) return;
+    st.picked.splice(i, 1);
+    st.picked.splice(j, 0, id);
     st.msg = "";
     renderGame();
     return;
@@ -2254,7 +2308,7 @@ document.getElementById("gameBody").addEventListener("click", function (ev) {
       markWrong(q);
       st.msg = st.qWrong >= 3
         ? "오답 3번 — ‘답안 문장 보기’로 정답을 확인하세요."
-        : "순서가 달라요. 놓은 어절을 눌러 다시 배열해 보세요. (오답 " + st.qWrong + "/3)";
+        : "순서가 달라요. ×로 카드를 빼거나 ◀ ▶·끄는 것으로 순서를 바꿔 보세요. (오답 " + st.qWrong + "/3)";
       st.msgKind = "no";
       renderGame();
     }
@@ -2451,6 +2505,139 @@ document.getElementById("gameBody").addEventListener("click", function (ev) {
     }
   }
 });
+
+/* ---------- 문장 배열 카드 끌어서 순서 바꾸기 (마우스·터치 공통) ----------
+   - 마우스: 카드를 끌면 바로 이동 (6px 이상 움직임)
+   - 터치: 카드를 약 0.2초간 누르고 있으면 잠기는 상태(armed)가 되고, 그 뒤 끌면 이동한다.
+     그냥 스와이프하면 화면 스크롤에 양보한다. */
+const tokDrag = { card: null, id: null, pointerId: null, startX: 0, startY: 0, touch: false, mayDrag: false, longPress: false, active: false, timer: null, suppressUntil: 0 };
+const DRAG_HOLD_MS = 190;
+const DRAG_START_PX = 6;
+
+function arrangeLocked() {
+  return !session || !session.st || session.st.answered || session.st.revealed;
+}
+
+function resetTokDrag() {
+  if (tokDrag.timer) { clearTimeout(tokDrag.timer); tokDrag.timer = null; }
+  if (tokDrag.card) tokDrag.card.classList.remove("armed", "dragging");
+  document.body.classList.remove("tok-dragging");
+  tokDrag.card = null;
+  tokDrag.id = null;
+  tokDrag.pointerId = null;
+  tokDrag.touch = false;
+  tokDrag.mayDrag = false;
+  tokDrag.longPress = false;
+  tokDrag.active = false;
+}
+
+function beginTokDrag() {
+  if (!tokDrag.card) return;
+  tokDrag.active = true;
+  tokDrag.mayDrag = false;
+  if (tokDrag.timer) { clearTimeout(tokDrag.timer); tokDrag.timer = null; }
+  tokDrag.card.classList.remove("armed");
+  tokDrag.card.classList.add("dragging");
+  document.body.classList.add("tok-dragging");
+  try { tokDrag.card.setPointerCapture(tokDrag.pointerId); } catch (e) {}
+  if (navigator.vibrate) { try { navigator.vibrate(8); } catch (e) {} }
+}
+
+document.addEventListener("pointerdown", function (ev) {
+  if (ev.button !== undefined && ev.button !== 0) return;
+  const t = ev.target;
+  if (!t || !t.closest) return;
+  const card = t.closest("#gameBody .answer-line .tok.placed");
+  if (!card) return;
+  if (t.closest("button, [data-tts]")) return;
+  if (arrangeLocked()) return;
+  resetTokDrag();
+  tokDrag.card = card;
+  tokDrag.id = parseInt(card.getAttribute("data-id"), 10);
+  tokDrag.pointerId = ev.pointerId;
+  tokDrag.startX = ev.clientX;
+  tokDrag.startY = ev.clientY;
+  tokDrag.touch = !!(ev.pointerType && ev.pointerType !== "mouse");
+  tokDrag.mayDrag = !tokDrag.touch;
+  if (tokDrag.touch) {
+    tokDrag.timer = setTimeout(function () {
+      if (!tokDrag.card || tokDrag.active) return;
+      tokDrag.mayDrag = true;
+      tokDrag.longPress = true;
+      tokDrag.card.classList.add("armed");
+    }, DRAG_HOLD_MS);
+  }
+}, true);
+
+document.addEventListener("pointermove", function (ev) {
+  if (!tokDrag.card || ev.pointerId !== tokDrag.pointerId) return;
+  const dx = ev.clientX - tokDrag.startX;
+  const dy = ev.clientY - tokDrag.startY;
+  if (!tokDrag.active) {
+    if (dx * dx + dy * dy < DRAG_START_PX * DRAG_START_PX) return;
+    if (!tokDrag.mayDrag) { resetTokDrag(); return; }  // 터치 짧은 스와이프 = 스크롤에 양보
+    beginTokDrag();
+  }
+  if (ev.cancelable) ev.preventDefault();
+  if (!tokDrag.card || !tokDrag.card.parentNode) return;
+  const el = document.elementFromPoint(ev.clientX, ev.clientY);
+  const over = el && el.closest ? el.closest("#gameBody .answer-line .tok.placed") : null;
+  if (!over || over === tokDrag.card) return;
+  const r = over.getBoundingClientRect();
+  const after = ev.clientY > r.bottom - 1 || (ev.clientY >= r.top - 1 && ev.clientX > r.left + r.width / 2);
+  if (after) {
+    if (over.nextElementSibling !== tokDrag.card) over.after(tokDrag.card);
+  } else if (over.previousElementSibling !== tokDrag.card) {
+    over.before(tokDrag.card);
+  }
+}, true);
+
+function endTokDrag(ev) {
+  if (!tokDrag.card) return;
+  if (ev && ev.pointerId !== undefined && tokDrag.pointerId !== null && ev.pointerId !== tokDrag.pointerId) return;
+  const wasActive = tokDrag.active;
+  const wasLongPress = tokDrag.longPress;
+  let order = null;
+  if (wasActive && tokDrag.card.parentNode) {
+    const line = tokDrag.card.parentNode;
+    order = Array.prototype.map.call(line.querySelectorAll(".tok.placed"), function (el) {
+      return parseInt(el.getAttribute("data-id"), 10);
+    });
+  }
+  tokDrag.suppressUntil = (wasActive || wasLongPress) ? Date.now() + 450 : 0;
+  resetTokDrag();
+  if (wasActive && order && session && session.st) {
+    session.st.picked = order;
+    session.st.msg = "카드 순서를 바꿨어요. 다 됐으면 ‘정답 확인’을 누르세요.";
+    session.st.msgKind = "info";
+    renderGame();
+  }
+}
+document.addEventListener("pointerup", endTokDrag, true);
+
+document.addEventListener("pointercancel", function (ev) {
+  if (!tokDrag.card) return;
+  if (tokDrag.active) endTokDrag(ev);
+  else { tokDrag.suppressUntil = Date.now() + 450; resetTokDrag(); }
+}, true);
+
+/* 끌기 직후의 클릭(카드 빼기)이 따라 붙지 않게 */
+document.addEventListener("click", function (ev) {
+  if (Date.now() < tokDrag.suppressUntil) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+}, true);
+
+/* 끌고 있는 동안 화면 스크롤 막기 (터치) */
+document.addEventListener("touchmove", function (ev) {
+  if (tokDrag.active && ev.cancelable) ev.preventDefault();
+}, { passive: false });
+
+/* 터치 길게 누를 때 뜨는 메뉴 막기 */
+document.addEventListener("contextmenu", function (ev) {
+  if (tokDrag.longPress || tokDrag.active) ev.preventDefault();
+}, true);
 
 /* 입력값을 다시 그릴 때 잃지 않도록 */
 document.getElementById("gameBody").addEventListener("input", function (ev) {
