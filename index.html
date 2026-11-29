@@ -299,6 +299,13 @@
   body.tok-dragging{user-select:none; -webkit-user-select:none; cursor:grabbing}
   .arrange-tip{font-size:12px; color:#5b6478; background:#f8f9fd; border:1px solid #eceef6; border-radius:9px; padding:6px 10px; margin:-2px 0 10px; line-height:1.55}
   .arrange-tip b{color:#4338ca}
+  /* 문장 완성 후: 완성 문장 + 문장 듣기 */
+  .arrange-done{margin:0 0 10px; border:1px solid #a7f3d0; background:#ecfdf5; border-radius:12px; padding:11px 13px; display:flex; flex-direction:column; align-items:flex-start; gap:7px}
+  .arrange-done .ad-label{font-size:11.5px; font-weight:800; letter-spacing:.02em; color:#047857}
+  .arrange-done .ad-text{font-size:17.5px; font-weight:800; color:#111827; line-height:1.5; word-break:break-word; cursor:pointer}
+  .arrange-done .ad-listen{display:inline-flex; align-items:center; gap:5px; font-size:14.5px; font-weight:800; padding:9px 16px; border-radius:999px; background:var(--accent); border-color:var(--accent); color:#fff}
+  .arrange-done .ad-listen:hover{filter:brightness(1.06)}
+  .arrange-done .ad-listen.playing{background:#065f46; border-color:#065f46}
   .answer-line.shake{animation:shake .28s}
   @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 
@@ -347,7 +354,6 @@
   .tok{display:inline-flex; align-items:center; gap:6px}
   .tok-body{display:flex; flex-direction:column; align-items:flex-start; gap:0; line-height:1.35}
   .tok-r{font-size:11.5px; font-weight:600; color:#0369a1}
-  .tok .tts{margin-left:2px}
   .hint-listen{margin-top:7px; display:flex; gap:6px; align-items:center; flex-wrap:wrap}
   .ab-row{display:flex; gap:8px; align-items:flex-start; flex-wrap:wrap}
   .ab-row .ab-text{flex:1 1 auto; min-width:0}
@@ -438,7 +444,6 @@
     .spd{padding:2px 8px; font-size:11px}
     .ans-row .tts{height:26px; min-width:29px}
     .opt .tts{height:26px; min-width:29px}
-    .tok .tts{height:22px; min-width:22px}
     .tok.placed{padding:5px 6px 4px}
     .tok-x{width:24px; height:24px; font-size:14px}
     .tok-mv{height:24px; font-size:11px}
@@ -640,7 +645,7 @@
 <footer>
   <div id="footInfo"></div>
   <div>새 수업을 추가하려면 <b>opic-dashboard/lessons.json</b> 에 1건을 더하고 <b>python opic-dashboard/build_dashboard.py</b> 를 실행하세요.</div>
-  <div>빌드 2026-11-29 09:09</div>
+  <div>빌드 2026-11-29 09:20</div>
 </footer>
 
 <script>
@@ -1888,7 +1893,6 @@ function tokHTML(text, lang, reading, act, id, cls, disabled) {
   html += '<span class="tok-body"><span class="tok-t">' + esc(text) + "</span>";
   if (reading) html += '<span class="tok-r">' + esc(reading) + "</span>";
   html += "</span>";
-  html += ttsBtn(text, lang, "tiny", true);
   html += "</button>";
   return html;
 }
@@ -1902,7 +1906,6 @@ function placedTokHTML(q, id, idx, total, locked) {
   html += '<div class="tok-top"><span class="tok-body"><span class="tok-t">' + esc(q.tokens[id]) + "</span>";
   if (reading) html += '<span class="tok-r">' + esc(reading) + "</span>";
   html += "</span>";
-  html += ttsBtn(q.tokens[id], q.lang, "tiny", true);
   html += '<button type="button" class="tok-x" data-gact="unpick" data-id="' + id + '" aria-label="이 카드만 빼기" title="이 카드만 빼기"' + dis + ">×</button>";
   html += "</div>";
   html += '<div class="tok-ctl">';
@@ -1930,10 +1933,11 @@ function hintFor(q) {
   return h;
 }
 
-function answerBoxHTML(q) {
+function answerBoxHTML(q, opts) {
+  const noText = !!(opts && opts.noText);
   let html = '<div class="answerbox show">';
-  html += '<div class="ab-label">답안 문장 (누르면 발음 재생)</div>';
-  html += '<div class="ab-row"><div class="ab-text" data-tts="' + esc(q.answer) + '" data-ttsl="' + esc(q.lang) + '" style="cursor:pointer" title="클릭해서 원어민 발음 듣기">' + esc(q.answer) + "</div><span class=\"ab-listen\">" + ttsBtn(q.answer, q.lang) + "</span></div>";
+  html += '<div class="ab-label">' + (noText ? "발음과 뜻" : "답안 문장 (누르면 발음 재생)") + "</div>";
+  if (!noText) html += '<div class="ab-row"><div class="ab-text" data-tts="' + esc(q.answer) + '" data-ttsl="' + esc(q.lang) + '" style="cursor:pointer" title="클릭해서 원어민 발음 듣기">' + esc(q.answer) + "</div><span class=\"ab-listen\">" + ttsBtn(q.answer, q.lang) + "</span></div>";
   if (q.reading) html += '<div class="ab-reading">' + (q.lang === "ja" ? '<span class="rl">한국어 발음</span>' : "") + esc((q.lang === "zh" ? "병음 " : "") + q.reading) + "</div>";
   if (q.kind === "quiz" && q.expr) {
     if (q.expr.ko) html += '<div class="ab-ko">→ ' + esc(q.expr.ko) + "</div>";
@@ -1994,7 +1998,7 @@ function renderArrange(q) {
   let html = qHeadHTML(q);
   html += '<p class="q-prompt">' + esc(q.prompt) + "</p>";
   html += '<p class="q-sub">어절을 차례로 눌러 ' + esc((LANGS[q.lang] || {}).label || "") + " 문장을 완성하세요.</p>";
-  html += '<div class="arrange-tip">놓은 카드는 <b>×</b>로 그 카드만 빼고, <b>◀ ▶</b>로 한 칸씩 옮겨요. 카드를 <b>끌어서</b>(폰은 잠깐 눌러) 원하는 자리로 옮길 수도 있어요.</div>';
+  html += '<div class="arrange-tip">놓은 카드는 <b>×</b>로 그 카드만 빼고, <b>◀ ▶</b>로 한 칸씩 옮겨요. 카드를 <b>끌어서</b>(폰은 잠깐 눌러) 원하는 자리로 옮길 수도 있어요. 문장이 완성되면 <b>🔊 문장 듣기</b>로 발음을 들어 보세요.</div>';
 
   const tokenReading = function (id) {
     return (q.token_readings && q.token_readings[id]) || "";
@@ -2007,6 +2011,8 @@ function renderArrange(q) {
   });
   html += "</div>";
 
+  if (locked) html += arrangeDoneHTML(q);
+
   html += '<div class="pool">';
   st.chips.forEach(function (c) {
     const used = st.picked.indexOf(c.id) !== -1;
@@ -2017,9 +2023,21 @@ function renderArrange(q) {
   html += actionsHTML(q, st.qWrong >= 3);
   html += '<div class="hintbox' + (st.hintShown ? " show" : "") + '">' +
     (st.hintShown ? hintFor(q) + '<div class="hint-listen">' + ttsBtn(q.answer, q.lang, "sm", false, "정답 문장 듣기") + "</div>" : "") + "</div>";
-  if (st.revealed) html += answerBoxHTML(q);
+  if (st.revealed) html += answerBoxHTML(q, { noText: true });
   if (st.msg) html += '<div class="feedback show ' + (st.msgKind || "info") + '">' + esc(st.msg) + "</div>";
   document.getElementById("gameBody").innerHTML = html;
+}
+
+/* 문장 배열을 다 마친 뒤(정답·답안 공개) 완성 문장과 문장 듣기 버튼 */
+function arrangeDoneHTML(q) {
+  const st = session.st;
+  if (!st || !(st.answered || st.revealed)) return "";
+  let html = '<div class="arrange-done">';
+  html += '<div class="ad-label">' + (st.answered ? "🎉 문장 완성!" : "답안 문장") + "</div>";
+  html += '<div class="ad-text tts-text" data-tts="' + esc(q.answer) + '" data-ttsl="' + esc(q.lang) + '" title="눌러서 원어민 발음 듣기">' + esc(q.answer) + "</div>";
+  html += '<button class="btn ad-listen" type="button" data-tts="' + esc(q.answer) + '" data-ttsl="' + esc(q.lang) + '" aria-label="완성된 문장 발음 듣기"><span class="ic">🔊</span> 문장 듣기</button>';
+  html += "</div>";
+  return html;
 }
 
 /* ③ 말하기 */
