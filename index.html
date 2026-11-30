@@ -228,6 +228,18 @@
   .game-note{font-size:12.5px; color:var(--muted); background:#f8f9fd; border:1px solid var(--line); border-radius:10px; padding:8px 12px}
   .game-note b{color:#374151}
 
+  /* 게임 진도 저장 · 이어하기 */
+  .save-bar{display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; background:#f8f9fd; border:1px solid var(--line); border-radius:11px; padding:7px 10px; margin-bottom:10px; font-size:12.5px; color:var(--muted)}
+  .save-bar .sb-left{display:flex; flex-wrap:wrap; align-items:center; gap:5px}
+  .save-bar .sb-txt b{color:var(--accent); font-size:13px}
+  .save-bar .sb-when{font-size:11.5px; color:#9ca3af}
+  .save-bar .sb-acts{display:flex; gap:6px; flex-wrap:wrap}
+  .btn.sm{padding:5px 10px; font-size:12px; border-radius:9px}
+  .btn.sm.save{background:#ecfdf5; border-color:#a7f3d0; color:#065f46}
+  .btn.sm.ghost{background:#fff; color:#6b7280}
+  .resume-note{display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; background:#eef0ff; border:1px solid #c7c9f5; color:#3730a3; border-radius:10px; padding:8px 11px; margin-bottom:8px; font-size:12.5px; font-weight:800}
+  .resume-note .rn-when{font-weight:600; color:#6b7280; font-size:11.5px}
+
   .q-head{display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; border-bottom:1px dashed var(--line); padding-bottom:10px; margin-bottom:14px}
   .q-no{font-size:13px; font-weight:800; color:var(--accent)}
   .q-score{font-size:12.5px; color:var(--muted)}
@@ -447,9 +459,11 @@
     .tok.placed{padding:5px 6px 4px}
     .tok-x{width:24px; height:24px; font-size:14px}
     .tok-mv{height:24px; font-size:11px}
+    .save-bar{padding:6px 8px; gap:6px}
+    .save-bar .btn{flex:0 0 auto; white-space:nowrap}
   }
   @media print{
-    .viewnav,.answer-tools,.answer-toggle,.game-controls,.q-actions{display:none !important}
+    .viewnav,.answer-tools,.answer-toggle,.game-controls,.q-actions,.save-bar,.resume-note{display:none !important}
     .hero{background:#fff !important; color:#000 !important; border-bottom:1px solid #ddd}
     .stat{border-color:#ddd; color:#000}
     .stat .lbl,.hero-sub,.overall-head{color:#555}
@@ -645,7 +659,7 @@
 <footer>
   <div id="footInfo"></div>
   <div>새 수업을 추가하려면 <b>opic-dashboard/lessons.json</b> 에 1건을 더하고 <b>python opic-dashboard/build_dashboard.py</b> 를 실행하세요.</div>
-  <div>빌드 2026-11-30 06:32</div>
+  <div>빌드 2026-11-30 23:19</div>
 </footer>
 
 <script>
@@ -1795,7 +1809,189 @@ function speakQuestions() {
   });
 }
 
-function newSession(mode) {
+/* ---------- 복습 게임 진도 저장 · 이어하기 (localStorage) ---------- */
+const PROGRESS_KEY = "opic-game-progress-v1";
+let progressStore = null;
+
+function sessionKey(lang, mode) { return String(lang) + "|" + String(mode); }
+
+function loadProgressStore() {
+  if (progressStore) return progressStore;
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    progressStore = (parsed && typeof parsed === "object") ? parsed : {};
+  } catch (e) {
+    progressStore = {};
+  }
+  return progressStore;
+}
+
+function writeProgressStore() {
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(progressStore || {}));
+    return true;
+  } catch (e) {
+    storageOk = false;
+    const w = document.getElementById("storageWarn");
+    if (w) w.classList.add("show");
+    return false;
+  }
+}
+
+function savedProgressFor(lang, mode) {
+  const store = loadProgressStore();
+  const s = store[sessionKey(lang, mode)];
+  if (!s || !Array.isArray(s.questions) || !s.questions.length) return null;
+  if (typeof s.i !== "number" || s.i < 0 || s.i >= s.questions.length) return null;
+  return s;
+}
+
+function clearProgress(lang, mode) {
+  const store = loadProgressStore();
+  const key = sessionKey(lang, mode);
+  if (store[key]) { delete store[key]; writeProgressStore(); }
+}
+
+function sessionHasProgress() {
+  if (!session) return false;
+  const st = session.st || {};
+  return session.i > 0 || session.solved > 0 || session.wrong > 0 || session.hints > 0 ||
+    !!st.answered || !!st.revealed || !!st.hintShown || !!st.qWrong || !!st.heard || !!st.manual ||
+    !!(st.picked && st.picked.length);
+}
+
+function serializableState(st) {
+  const s = st || {};
+  return {
+    answered: !!s.answered,
+    picked: s.picked ? s.picked.slice() : null,
+    chips: s.chips ? s.chips.map(function (c) { return { id: c.id, t: c.t }; }) : null,
+    revealed: !!s.revealed,
+    hintShown: !!s.hintShown,
+    qWrong: s.qWrong || 0,
+    pickedText: s.pickedText || "",
+    triedForQ: !!s.triedForQ,
+    heard: s.heard || "",
+    prevFinal: s.prevFinal || "",
+    manual: s.manual || ""
+  };
+}
+
+function restoredState(saved) {
+  const s = saved || {};
+  const st = freshState();
+  st.answered = !!s.answered;
+  st.picked = Array.isArray(s.picked) ? s.picked.slice() : null;
+  st.chips = Array.isArray(s.chips) ? s.chips.map(function (c) { return { id: c.id, t: c.t }; }) : null;
+  st.revealed = !!s.revealed;
+  st.hintShown = !!s.hintShown;
+  st.qWrong = s.qWrong || 0;
+  st.pickedText = s.pickedText || "";
+  st.triedForQ = !!s.triedForQ;
+  st.heard = s.heard || "";
+  st.prevFinal = s.prevFinal || "";
+  st.manual = s.manual || "";
+  return st;
+}
+
+/* 지금 상태를 저장한다. 문제를 다 풀었거나 아직 아무것도 안 했으면 저장본을 지운다. */
+function saveProgress() {
+  if (!session) return false;
+  const lang = session.lang || game.lang;
+  const key = sessionKey(lang, session.mode);
+  const store = loadProgressStore();
+
+  if (session.finished || !sessionHasProgress()) {
+    if (store[key]) { delete store[key]; writeProgressStore(); }
+    return false;
+  }
+
+  store[key] = {
+    v: 1,
+    lang: lang,
+    mode: session.mode,
+    scope: session.scope || game.scope,
+    questions: session.questions,
+    i: session.i,
+    solved: session.solved,
+    wrong: session.wrong,
+    hints: session.hints,
+    tried: session.tried || 0,
+    st: serializableState(session.st),
+    updatedAt: new Date().toISOString()
+  };
+  return writeProgressStore();
+}
+
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(function () { saveProgress(); }, 400);
+}
+
+function savedAtText(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  const pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  const now = new Date();
+  const hhmm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+  if (d.toDateString() === now.toDateString()) {
+    const mins = Math.round((now.getTime() - d.getTime()) / 60000);
+    if (mins <= 1) return "방금 저장";
+    if (mins < 60) return mins + "분 전 저장";
+    return hhmm + " 저장";
+  }
+  return (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + hhmm + " 저장";
+}
+
+function progressBarHTML() {
+  if (!session || !session.questions || !session.questions.length || session.finished) return "";
+  const total = session.questions.length;
+  const cur = Math.min(session.i + 1, total);
+  const saved = loadProgressStore()[sessionKey(session.lang || game.lang, session.mode)];
+  let html = "";
+  if (session.restoredAt) {
+    html += '<div class="resume-note">📌 저장해 둔 ' + (session.restoredIndex + 1) + "번 문제부터 이어서 풀고 있어요" +
+      (saved && saved.updatedAt ? '<span class="rn-when">' + esc(savedAtText(saved.updatedAt)) + "</span>" : "") + "</div>";
+  }
+  html += '<div class="save-bar">';
+  html += '<div class="sb-left">💾 <span class="sb-txt">자동 저장 <b>' + cur + " / " + total + "</b></span>" +
+    '<span class="sb-when" id="sbWhen">' + esc(saved && saved.updatedAt ? savedAtText(saved.updatedAt) : "풀면 자동으로 저장돼요") + "</span></div>";
+  html += '<div class="sb-acts">' +
+    '<button type="button" class="btn sm save" data-gact="save">💾 여기까지 저장</button>' +
+    '<button type="button" class="btn sm ghost" data-gact="resetrun">🔄 처음부터</button>' +
+    "</div>";
+  html += "</div>";
+  return html;
+}
+
+function newSession(mode, opts) {
+  const lang = game.lang;
+  const saved = (opts && opts.fresh) ? null : savedProgressFor(lang, mode);
+
+  if (saved) {
+    session = {
+      mode: mode,
+      lang: lang,
+      scope: saved.scope || game.scope,
+      questions: saved.questions,
+      i: Math.max(0, Math.min(saved.i || 0, saved.questions.length - 1)),
+      solved: saved.solved || 0,
+      wrong: saved.wrong || 0,
+      hints: saved.hints || 0,
+      tried: saved.tried || 0,
+      finished: false,
+      st: restoredState(saved.st),
+      restoredAt: saved.updatedAt || "",
+      restoredIndex: saved.i || 0
+    };
+    if (saved.scope && saved.scope !== game.scope) setScope(saved.scope);
+    renderGame();
+    return;
+  }
+
   let questions = [];
   if (mode === "quiz") questions = quizQuestions();
   else if (mode === "arrange") questions = arrangeQuestions();
@@ -1803,6 +1999,8 @@ function newSession(mode) {
 
   session = {
     mode: mode,
+    lang: lang,
+    scope: game.scope,
     questions: questions,
     i: 0,
     wrong: 0,
@@ -1810,9 +2008,18 @@ function newSession(mode) {
     solved: 0,
     tried: 0,
     finished: questions.length === 0,
-    st: freshState()
+    st: freshState(),
+    restoredAt: "",
+    restoredIndex: 0
   };
   renderGame();
+}
+
+function setScope(scope) {
+  game.scope = scope;
+  document.querySelectorAll("#segScope button").forEach(function (x) {
+    x.classList.toggle("on", x.getAttribute("data-gs") === scope);
+  });
 }
 
 function freshState() {
@@ -1862,11 +2069,13 @@ function renderGame() {
     return;
   }
   if (session.finished) {
+    saveProgress(); /* 다 풀었으면 저장본을 지워 다음엔 새로 시작하게 한다 */
     const total = session.solved + session.wrong;
     body.innerHTML =
       '<div class="summary"><div class="big">🎉</div><h3>오늘 복습 끝!</h3>' +
       '<p>' + esc(modeLabel(session.mode)) + " 문제 " + session.questions.length + "개를 마쳤습니다.</p>" +
       '<div class="score">정답 ' + session.solved + " · 오답 " + session.wrong + " · 힌트 " + session.hints + "</div>" +
+      '<p style="font-size:12.5px;margin-bottom:14px">💾 이번 세트는 끝났으니 진도 저장은 비워 뒀어요. 다음엔 처음부터 새로 출제돼요.</p>' +
       '<button class="btn primary" data-gact="restart">다시 시작</button></div>';
     return;
   }
@@ -1875,6 +2084,10 @@ function renderGame() {
   if (q.kind === "quiz") renderQuiz(q);
   else if (q.kind === "arrange") renderArrange(q);
   else renderSpeak(q);
+
+  const barHtml = progressBarHTML();
+  if (barHtml) body.insertAdjacentHTML("afterbegin", barHtml);
+  saveProgress();
 }
 
 function modeLabel(m) {
@@ -2253,6 +2466,7 @@ document.getElementById("gameBody").addEventListener("input", function (ev) {
   session.st.manual = val;
   session.st.heard = val;
   session.st.prevFinal = val;
+  scheduleSave();
 });
 
 document.getElementById("gameBody").addEventListener("click", function (ev) {
@@ -2261,7 +2475,30 @@ document.getElementById("gameBody").addEventListener("click", function (ev) {
   const act = btn.getAttribute("data-gact");
   const st = session.st;
 
-  if (act === "restart") { newSession(session.mode); return; }
+  if (act === "restart") { newSession(session.mode, { fresh: true }); return; }
+  if (act === "save") {
+    if (sessionHasProgress()) {
+      const ok = saveProgress();
+      const when = document.getElementById("sbWhen");
+      if (ok) {
+        if (when) when.textContent = "방금 저장";
+        toast("저장됐어요! 언제든 이어서 할 수 있어요 💾");
+        session.restoredAt = "";
+      } else {
+        toast("저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요.");
+      }
+    } else {
+      toast("아직 푼 문제가 없어요. 한 문제라도 풀면 자동으로 저장돼요.");
+    }
+    return;
+  }
+  if (act === "resetrun") {
+    if (!window.confirm("저장된 진도를 지우고 이 세트를 처음부터 시작할까요?")) return;
+    clearProgress(session.lang || game.lang, session.mode);
+    newSession(session.mode, { fresh: true });
+    toast("처음부터 새로 시작해요 🔄");
+    return;
+  }
   if (session.finished) return;
   const q = curQ();
   if (!q) return;
@@ -2702,6 +2939,13 @@ if (exprsListEl) {
 }
 
 if (!storageOk) document.getElementById("storageWarn").classList.add("show");
+
+/* 페이지를 닫거나 앱을 전환할 때도 진도를 저장한다 */
+window.addEventListener("pagehide", function () { saveProgress(); });
+document.addEventListener("visibilitychange", function () {
+  if (document.visibilityState === "hidden") saveProgress();
+});
+
 initRateUI();
 updateStats();
 renderCalendar();
